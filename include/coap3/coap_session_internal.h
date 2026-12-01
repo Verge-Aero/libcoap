@@ -96,6 +96,7 @@ struct coap_session_t {
   uint8_t con_active;               /**< Active CON request sent */
   uint8_t con_active_xp;            /**< Active expedited CON sent (Verge QoS lane) */
   int send_tclass;                  /**< class coap_session_set_tclass last set, -1 none (Verge QoS) */
+  uint8_t reply_ef;                 /**< Handling an EF UDP request (Verge QoS) */
   uint8_t csm_block_supported;      /**< CSM TCP blocks supported */
   coap_mid_t last_ping_mid;         /**< the last keepalive message id that was
                                          used in this session */
@@ -248,6 +249,7 @@ struct coap_session_t {
     uint8_t valid;
     coap_mid_t mid;
     coap_binary_t *ack;
+    int tclass;                    /**< Class of the cached ACK */
   } oscore_rx[COAP_OSCORE_RX_KEEP];
   uint8_t oscore_rx_next;         /**< the entry the next request takes */
 #endif /* COAP_OSCORE_SUPPORT */

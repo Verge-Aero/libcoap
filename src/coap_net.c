@@ -996,6 +996,24 @@ coap_send_ack_lkd(coap_session_t *session, const coap_pdu_t *request) {
   return result;
 }
 
+/* EF is the fleet control class and may be the only route while a drone is
+ * registering. During request dispatch it applies to replies, including an
+ * empty ACK or OSCORE error. Queued requests retain their normal class. */
+#define COAP_EF_TCLASS 0xb8
+static void
+coap_set_default_tclass(coap_session_t *session, coap_pdu_t *pdu) {
+  if (pdu->tclass >= 0)
+    return;
+  if (session->reply_ef && !COAP_PDU_IS_REQUEST(pdu)) {
+    pdu->tclass = COAP_EF_TCLASS;
+  } else if (session->send_tclass >= 0) {
+    pdu->tclass = session->send_tclass;
+  } else if (session->context->reflect_ef_replies) {
+    /* Server sessions share a UDP socket; clear a previous EF marking. */
+    pdu->tclass = 0;
+  }
+}
+
 ssize_t
 coap_session_send_pdu(coap_session_t *session, coap_pdu_t *pdu) {
   ssize_t bytes_written = -1;
@@ -1015,6 +1033,7 @@ coap_session_send_pdu(coap_session_t *session, coap_pdu_t *pdu) {
         if (session->oscore_rx[i].ack)
           memcpy(session->oscore_rx[i].ack->s, pdu->token - pdu->hdr_size,
                  pdu->used_size + pdu->hdr_size);
+        session->oscore_rx[i].tclass = pdu->tclass;
         break;
       }
   }
@@ -1383,8 +1402,7 @@ coap_send_lkd(coap_session_t *session, coap_pdu_t *pdu) {
   assert(pdu);
 
   coap_lock_check_locked(session->context);
-  if (pdu->tclass < 0)
-    pdu->tclass = session->send_tclass;   /* before block-wise and OSCORE handling copy it (Verge QoS) */
+  coap_set_default_tclass(session, pdu);
 
   /* Check validity of sending code */
   if (!coap_check_code_class(session, pdu)) {
@@ -1745,8 +1763,7 @@ coap_send_internal(coap_session_t *session, coap_pdu_t *pdu) {
   ssize_t bytes_written;
   coap_opt_iterator_t opt_iter;
 
-  if (pdu->tclass < 0)
-    pdu->tclass = session->send_tclass;   /* sent with the session's class from now on (Verge QoS) */
+  coap_set_default_tclass(session, pdu);
   pdu->session = session;
   if (pdu->code == COAP_RESPONSE_CODE(508)) {
     /*
@@ -2583,7 +2600,13 @@ coap_handle_dgram(coap_context_t *ctx, coap_session_t *session,
     goto error;
   }
 
+  uint8_t previous_reply_ef = session->reply_ef;
+  session->reply_ef = ctx->reflect_ef_replies &&
+                      session->proto == COAP_PROTO_UDP &&
+                      COAP_PDU_IS_REQUEST(pdu) &&
+                      (session->recv_tclass & 0xfc) == COAP_EF_TCLASS;
   coap_dispatch(ctx, session, pdu);
+  session->reply_ef = previous_reply_ef;
   coap_delete_pdu_lkd(pdu);
   return 0;
 
@@ -4073,6 +4096,8 @@ coap_dispatch(coap_context_t *context, coap_session_t *session,
           if (session->oscore_rx[i].ack) {
             coap_log_debug("OSCORE: duplicate request mid=0x%04x - ACK resent\n",
                            pdu->mid);
+            pdu->tclass = session->oscore_rx[i].tclass;
+            coap_session_apply_tclass(session, pdu);
             session->sock.lfunc[COAP_LAYER_SESSION].l_write(session,
                 session->oscore_rx[i].ack->s, session->oscore_rx[i].ack->length);
           } else {

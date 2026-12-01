@@ -209,6 +209,7 @@ struct coap_context_t {
 #if COAP_CLIENT_SUPPORT
   uint8_t testing_cids;            /**< Change client's source port every testing_cids */
 #endif /* COAP_CLIENT_SUPPORT */
+  uint8_t reflect_ef_replies;      /**< Reply to EF UDP requests on the control path (Verge QoS) */
   uint32_t block_mode;             /**< Zero or more COAP_BLOCK_ or'd options */
 };
 
