@@ -290,6 +290,22 @@ void coap_context_set_max_token_size(coap_context_t *context,
 int coap_context_get_coap_fd(const coap_context_t *context);
 
 /**
+ * Reflect one DSCP on immediate replies to UDP requests carrying that DSCP.
+ * This covers empty ACKs and protocol errors as well as application responses.
+ * An explicit traffic class on a reply takes precedence. The ECN bits of the
+ * request are ignored.
+ *
+ * Configure the context before processing I/O. New contexts do not reflect
+ * a DSCP by default.
+ *
+ * @param context The CoAP context.
+ * @param dscp The DSCP to reflect, in the range 0 to 63.
+ *
+ * @return @c 1 on success, @c 0 on invalid input.
+ */
+int coap_context_set_reply_dscp(coap_context_t *context, unsigned int dscp);
+
+/**
  * Set the maximum idle sessions count. The number of server sessions that
  * are currently not in use. If this number is exceeded, the least recently
  * used server session is completely removed.

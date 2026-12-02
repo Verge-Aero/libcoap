@@ -478,6 +478,14 @@ coap_context_set_max_token_size(coap_context_t *context,
   context->max_token_size = (uint32_t)max_token_size;
 }
 
+int
+coap_context_set_reply_dscp(coap_context_t *context, unsigned int dscp) {
+  if (!context || dscp > 63)
+    return 0;
+  context->reply_tclass = (int16_t)(dscp << 2);
+  return 1;
+}
+
 void
 coap_context_set_max_idle_sessions(coap_context_t *context,
                                    unsigned int max_idle_sessions) {
@@ -658,6 +666,7 @@ coap_new_context(const coap_address_t *listen_addr) {
     return NULL;
   }
   memset(c, 0, sizeof(coap_context_t));
+  c->reply_tclass = -1;
 
   coap_lock_lock(c, coap_free_type(COAP_CONTEXT, c); return NULL);
 #ifdef COAP_EPOLL_SUPPORT
@@ -996,20 +1005,16 @@ coap_send_ack_lkd(coap_session_t *session, const coap_pdu_t *request) {
   return result;
 }
 
-/* EF is the fleet control class and may be the only route while a drone is
- * registering. During request dispatch it applies to replies, including an
- * empty ACK or OSCORE error. Queued requests retain their normal class. */
-#define COAP_EF_TCLASS 0xb8
 static void
 coap_set_default_tclass(coap_session_t *session, coap_pdu_t *pdu) {
   if (pdu->tclass >= 0)
     return;
-  if (session->reply_ef && !COAP_PDU_IS_REQUEST(pdu)) {
-    pdu->tclass = COAP_EF_TCLASS;
+  if (session->reflect_reply_tclass && !COAP_PDU_IS_REQUEST(pdu)) {
+    pdu->tclass = session->context->reply_tclass;
   } else if (session->send_tclass >= 0) {
     pdu->tclass = session->send_tclass;
-  } else if (session->context->reflect_ef_replies) {
-    /* Server sessions share a UDP socket; clear a previous EF marking. */
+  } else if (session->context->reply_tclass >= 0) {
+    /* Server sessions share a UDP socket; clear a previous reply marking. */
     pdu->tclass = 0;
   }
 }
@@ -2600,13 +2605,13 @@ coap_handle_dgram(coap_context_t *ctx, coap_session_t *session,
     goto error;
   }
 
-  uint8_t previous_reply_ef = session->reply_ef;
-  session->reply_ef = ctx->reflect_ef_replies &&
-                      session->proto == COAP_PROTO_UDP &&
-                      COAP_PDU_IS_REQUEST(pdu) &&
-                      (session->recv_tclass & 0xfc) == COAP_EF_TCLASS;
+  uint8_t previous_reflection = session->reflect_reply_tclass;
+  session->reflect_reply_tclass =
+      ctx->reply_tclass >= 0 && session->proto == COAP_PROTO_UDP &&
+      COAP_PDU_IS_REQUEST(pdu) && session->recv_tclass >= 0 &&
+      (session->recv_tclass & 0xfc) == ctx->reply_tclass;
   coap_dispatch(ctx, session, pdu);
-  session->reply_ef = previous_reply_ef;
+  session->reflect_reply_tclass = previous_reflection;
   coap_delete_pdu_lkd(pdu);
   return 0;
 
